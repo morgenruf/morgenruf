@@ -219,3 +219,33 @@ jobs:
               command.append(f"{item['image']}@{item['digest']}")
               subprocess.run(command, check=True)
           PY
+
+  github-release:
+    name: GitHub Release from CHANGELOG
+    # Runs only for a version tag, after both images are promoted, so the
+    # release page never points at an image that was not published.
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [publish]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - name: Create the release with its CHANGELOG section
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          version="${TAG#v}"
+          # The section for this version: from its "## [x.y.z]" heading to the next "## [".
+          awk -v v="$version" '
+            $0 ~ "^## \\[" v "\\]" { on = 1; next }
+            on && /^## \[/ { exit }
+            on { print }
+          ' CHANGELOG.md > notes.md
+          if [ ! -s notes.md ]; then
+            echo "No CHANGELOG section for $version; using generated notes."
+            gh release create "$TAG" --title "$TAG" --generate-notes --verify-tag || gh release edit "$TAG" --title "$TAG"
+          else
+            gh release create "$TAG" --title "$TAG" --notes-file notes.md --verify-tag || gh release edit "$TAG" --notes-file notes.md
+          fi
