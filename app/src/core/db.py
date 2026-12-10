@@ -2387,16 +2387,14 @@ def get_latest_standup(user_id: str, team_id: str) -> dict | None:
 def update_standup(user_id: str, team_id: str, **kwargs: Any) -> None:
     """Update the most recent standup for a user/team with the provided fields.
 
-    Accepted keyword arguments: yesterday, today, blockers, mood.
-    Automatically recomputes ``has_blockers`` when ``blockers`` is updated.
+    Accepted keyword arguments: yesterday, today, blockers, has_blockers, mood.
+    The caller works out ``has_blockers``: only it knows which question asked
+    about blockers (see blockers.py).
     """
-    allowed = {"yesterday", "today", "blockers", "mood"}
+    allowed = {"yesterday", "today", "blockers", "has_blockers", "mood"}
     updates: dict[str, Any] = {k: v for k, v in kwargs.items() if k in allowed}
     if not updates:
         return
-    if "blockers" in updates:
-        blocker_val: str = updates["blockers"] or ""
-        updates["has_blockers"] = blocker_val.strip().lower() not in ("none", "no", "nope", "-", "n/a", "")
     set_clause = ", ".join(f"{k} = %s" for k in updates)
     values: list[Any] = list(updates.values())
     sql = f"""

@@ -55,10 +55,6 @@ _FILLER = {
     "t",
 }
 
-# Answers that mean "nothing is blocking me". The bot tells people to type
-# "none", so these are not blockers at all.
-_CLEAR = {"none", "no", "nope", "nothing", "n/a", "na", "all good", "clear", "-"}
-
 _SIMILAR_THRESHOLD = 0.5
 _MIN_TOKENS_FOR_MATCH = 2
 
@@ -74,10 +70,9 @@ def normalise(text: str | None) -> str:
 
 def is_clear(text: str | None) -> bool:
     """True when the answer means the person is not blocked."""
-    if not text:
-        return True
-    stripped = re.sub(r"[^\w\s/]", "", str(text).strip().lower())
-    return stripped in _CLEAR or normalise(text) == ""
+    from src.modules.standup.blockers import reports_a_blocker  # noqa: PLC0415
+
+    return not reports_a_blocker(text) or normalise(text) == ""
 
 
 def similar(a: str | None, b: str | None) -> bool:

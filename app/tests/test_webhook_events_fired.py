@@ -95,3 +95,19 @@ class TestParticipationLow:
     def test_at_or_above_the_threshold_does_not_fire(self):
         fired = self._run(answered=["U1", "U2"])  # 50 percent
         fired.assert_not_called()
+
+
+def test_editing_a_standup_stores_the_blocker_flag_from_its_questions():
+    # update_standup used to re-judge has_blockers with a short word list, so
+    # an edit answered `pass` came back flagged as blocked.
+    db = MagicMock()
+    session = _session(["did things", "doing things", "pass"])
+    session.editing_standup_id = 5
+    with (
+        patch_modules({"src.core.db": db}),
+        patch.object(handlers, "fire_webhooks"),
+        patch.object(handlers, "state_store"),
+        patch("src.modules.standup.workflow.evaluate_rules"),
+    ):
+        handlers._complete_standup("U1", session, MagicMock())
+    assert db.update_standup.call_args.kwargs["has_blockers"] is False

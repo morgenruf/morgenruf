@@ -61,6 +61,11 @@ _NO_BLOCKER_PHRASES = frozenset(
         "zero",
         "x",
         "tbd",
+        # The bot tells people to send `pass` to leave a question blank. The
+        # chat flow stores that as empty, but the form stored the word itself,
+        # and every one of those was then shown as blocked.
+        "pass",
+        "skip",
     }
 )
 
