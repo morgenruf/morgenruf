@@ -5,6 +5,8 @@ Format: [Keep a Changelog](https://keepachangelog.com) | Versioning: [SemVer](ht
 
 ## [Unreleased]
 
+## [1.9.41] - 2026-12-10
+
 ### Fixed
 - Answering `pass` to the blockers question no longer marks you as blocked.
   The Slack form saved the word itself, and `pass` and `skip` were not on the
