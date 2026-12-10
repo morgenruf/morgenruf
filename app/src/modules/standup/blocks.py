@@ -894,15 +894,17 @@ def standup_form_modal(questions: list[str], standup_name: str, previous_answers
         }
         if prev:
             element["initial_value"] = mrkdwn_to_rich_text(prev)
-        blocks.append(
-            {
-                "type": "input",
-                "block_id": f"question_{i}",
-                "label": {"type": "plain_text", "text": question},
-                "element": element,
-                "optional": False,
-            }
-        )
+        block: dict = {
+            "type": "input",
+            "block_id": f"question_{i}",
+            "label": {"type": "plain_text", "text": question},
+            "element": element,
+            # Nobody should have to type "no" to say nothing is blocking them.
+            "optional": is_blocker_question(question),
+        }
+        if block["optional"]:
+            block["hint"] = {"type": "plain_text", "text": "Leave blank if nothing is blocking you."}
+        blocks.append(block)
 
     return {
         "type": "modal",

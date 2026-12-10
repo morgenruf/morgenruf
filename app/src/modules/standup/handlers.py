@@ -17,6 +17,7 @@ from slack_bolt import App
 from src.core.schedule_validation import schedule_time_error, schedule_timezone_error
 from src.core.slack_users import filter_human_ids, is_human
 from src.core.state import state_store
+from src.modules.standup.blockers import find_blocker_answer, has_blockers, reports_a_blocker
 
 logger = logging.getLogger(__name__)
 
@@ -244,7 +245,7 @@ def _format_standup(
     for i, label in enumerate(labels):
         raw = answers[i] if i < len(answers) else "n/a"
         # Detect "no blockers" only for the last default question
-        if not questions and i == 2 and raw.strip().lower() in ("none", "no", "nope", "-", "n/a", ""):
+        if not questions and i == 2 and not reports_a_blocker(raw):
             formatted_answer = "_None_ ✅"
         else:
             formatted_answer = _blocks.linkify_issues(raw) if raw != "n/a" else raw
@@ -459,6 +460,7 @@ def _complete_standup(user_id: str, session, client) -> None:
                 "yesterday": question_answers[0] if len(question_answers) > 0 else "",
                 "today": question_answers[1] if len(question_answers) > 1 else "",
                 "blockers": question_answers[2] if len(question_answers) > 2 else "",
+                "has_blockers": has_blockers(session.questions, question_answers),
             }
             if mood is not None:
                 update_fields["mood"] = mood
@@ -665,19 +667,16 @@ def _complete_standup(user_id: str, session, client) -> None:
     try:
         from src.modules.standup.workflow import evaluate_rules  # noqa: PLC0415
 
-        # Check last answer for blockers (convention: last question is usually blockers)
-        blocker_text = question_answers[-1] if question_answers else ""
-        has_blockers = bool(blocker_text.strip()) and blocker_text.strip().lower() not in (
-            "none",
-            "no",
-            "nope",
-            "-",
-            "n/a",
-        )
+        # Same check save_standup stores, so the rule and the report agree.
+        blocker_text = find_blocker_answer(session.questions, question_answers) or ""
         evaluate_rules(
             session.team_id,
             "blocker_detected",
-            {"has_blockers": has_blockers, "blockers": blocker_text, "team": session.team_id},
+            {
+                "has_blockers": has_blockers(session.questions, question_answers),
+                "blockers": blocker_text,
+                "team": session.team_id,
+            },
             client,
         )
         evaluate_rules(session.team_id, "standup_complete", {"team": session.team_id}, client)
@@ -1964,8 +1963,8 @@ def register_handlers(app: App) -> None:
             field = values.get(block_id, {}).get(action_id, {})
             # rich_text_input → rich_text_value; fallback to plain value
             rt = field.get("rich_text_value")
-            answer = _blocks.rich_text_to_mrkdwn(rt) if rt else _blocks.escape_mrkdwn(field.get("value", ""))
-            session = state_store.record_answer(cache_key, answer)
+            answer = _blocks.rich_text_to_mrkdwn(rt) if rt else _blocks.escape_mrkdwn(field.get("value") or "")
+            session = state_store.record_answer(cache_key, answer_value(answer))
 
         # Ask mood after form submission
         _send_mood_block(client, user_id)

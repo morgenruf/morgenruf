@@ -144,3 +144,26 @@ class TestNotApplicable:
     def test_a_real_blocker_containing_a_slash_is_untouched(self):
         assert reports_a_blocker("blocked on the CI/CD pipeline") is True
         assert reports_a_blocker("waiting on n/a approval from legal") is True
+
+
+def test_pass_and_skip_are_not_blockers():
+    # The form stored `pass` literally and it was shown as blocked.
+    for answer in ("pass", "Pass", "pass.", "skip"):
+        assert not reports_a_blocker(answer), answer
+
+
+def test_form_makes_only_the_blocker_question_optional():
+    from src.modules.standup.blocks import standup_form_modal
+
+    view = standup_form_modal(["What did you do?", "Any blockers?"], "Daily")
+    optional = [b["optional"] for b in view["blocks"]]
+    assert optional == [False, True]
+    assert "hint" in view["blocks"][1]
+
+
+def test_insights_is_clear_matches_blocker_rules():
+    from src.modules.insights.rules import is_clear
+
+    assert is_clear("pass")
+    assert is_clear("• None")
+    assert not is_clear("waiting on infra")

@@ -5,6 +5,17 @@ Format: [Keep a Changelog](https://keepachangelog.com) | Versioning: [SemVer](ht
 
 ## [Unreleased]
 
+### Fixed
+- Answering `pass` to the blockers question no longer marks you as blocked.
+  The Slack form saved the word itself, and `pass` and `skip` were not on the
+  list of ways to say "nothing". Migration 073 clears the flag on standups
+  already saved that way.
+- The blockers question in the Slack form can be left blank. The form hints
+  "Leave blank if nothing is blocking you."
+- Editing a standup, the blocker workflow rule and the insights blocker runs
+  now use the same blocker check as the report, instead of each keeping its
+  own shorter list of "no" words.
+
 ## [1.9.40] - 2026-11-20
 
 ### Fixed
