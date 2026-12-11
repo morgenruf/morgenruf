@@ -5,6 +5,11 @@ Format: [Keep a Changelog](https://keepachangelog.com) | Versioning: [SemVer](ht
 
 ## [Unreleased]
 
+## [1.9.43] - 2026-12-11
+
+### Changed
+- posthog 8.14.1.
+
 ## [1.9.42] - 2026-12-11
 
 ### Changed
