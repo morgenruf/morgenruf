@@ -19,7 +19,7 @@ cryptography==50.0.2
 mcp==2.3.0
 redis==8.2.0
 sentry-sdk[flask]==2.74.0
-posthog==8.0.1
+posthog==8.14.1
 gunicorn==27.0.1
 opentelemetry-distro==0.67b1
 opentelemetry-exporter-otlp-proto-http==1.46.1
