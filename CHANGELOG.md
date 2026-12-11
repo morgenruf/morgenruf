@@ -5,6 +5,13 @@ Format: [Keep a Changelog](https://keepachangelog.com) | Versioning: [SemVer](ht
 
 ## [Unreleased]
 
+## [1.9.42] - 2026-12-11
+
+### Changed
+- Dependency updates: slack-sdk 3.48.0, posthog 8.0.1, redis 8.2.0,
+  gunicorn 27.0.1, resend 2.56.2, pyyaml 6.0.4, OpenTelemetry 1.46.1 / 0.67b1,
+  codeql-action 4.39.5, and 22 frontend package updates.
+
 ## [1.9.41] - 2026-12-10
 
 ### Fixed
