@@ -15,7 +15,7 @@ resend==2.56.2
 requests==2.34.2
 pillow==13.0.0
 PyJWT==2.15.1
-cryptography==50.0.2
+cryptography==51.0.1
 mcp==2.3.0
 redis==8.2.0
 sentry-sdk[flask]==2.74.0
