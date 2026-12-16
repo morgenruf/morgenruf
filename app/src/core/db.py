@@ -2321,25 +2321,49 @@ def get_member_role(team_id: str, user_id: str) -> str:
     return role
 
 
-def session_member_active(team_id: str, user_id: str) -> bool:
+def session_member_active(team_id: str, user_id: str, issued_at: int = 0) -> bool:
     """Whether a dashboard session for this person should still work.
 
     The installation has to be active and the person must not have been
     deactivated. A person with no members row yet (the roster sync has not
     reached them) is let through: departures always leave a row behind,
     because rows are never deleted, only flagged.
+
+    A session issued (unix seconds) before the person last signed out is
+    refused too, so signing out ends every copy of the cookie.
     """
     sql = """
-        SELECT COALESCE(i.active, TRUE), m.active
+        SELECT COALESCE(i.active, TRUE), m.active, r.revoked_at
         FROM installations i
         LEFT JOIN members m ON m.team_id = i.team_id AND m.user_id = %s
+        LEFT JOIN session_revocations r ON r.team_id = i.team_id AND r.user_id = %s
         WHERE i.team_id = %s
     """
     with db_conn() as conn:
         with conn.cursor() as cur:
-            cur.execute(sql, (user_id, team_id))
+            cur.execute(sql, (user_id, user_id, team_id))
             row = cur.fetchone()
-    return bool(row and row[0] and row[1] is not False)
+    if not (row and row[0] and row[1] is not False):
+        return False
+    return not (row[2] and issued_at < row[2])
+
+
+def revoke_sessions(team_id: str, user_id: str, at: int) -> None:
+    """End every dashboard session this person was issued before `at` (unix seconds).
+
+    `at` comes from the app's clock, the same one that stamps sessions, so
+    database clock skew cannot reject a fresh sign-in.
+    """
+    with db_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO session_revocations (team_id, user_id, revoked_at)
+                VALUES (%s, %s, %s)
+                ON CONFLICT (team_id, user_id) DO UPDATE SET revoked_at = EXCLUDED.revoked_at
+                """,
+                (team_id, user_id, at),
+            )
 
 
 def set_member_role(team_id: str, user_id: str, role: str) -> None:
@@ -2554,6 +2578,7 @@ _PURGE_STEPS: tuple[tuple[str, str], ...] = (
     ("install_emails", "team_id = %s"),
     ("activation_checklist", "team_id = %s"),
     ("whats_new_seen", "team_id = %s"),
+    ("session_revocations", "team_id = %s"),
 )
 PURGED_TABLES: tuple[str, ...] = tuple(table for table, _ in _PURGE_STEPS)
 
