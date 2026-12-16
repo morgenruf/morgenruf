@@ -5,6 +5,15 @@ Format: [Keep a Changelog](https://keepachangelog.com) | Versioning: [SemVer](ht
 
 ## [Unreleased]
 
+## [1.9.44] - 2026-12-16
+
+### Security
+- Signing out of the dashboard now ends every session you hold, in every
+  browser, within a minute. Before, it only cleared the cookie in the browser
+  that signed out, so a copied session kept working. Migration 074 adds the
+  `session_revocations` table.
+- Dashboard sessions end 30 days after sign-in, however often they are used.
+
 ## [1.9.43] - 2026-12-11
 
 ### Changed
