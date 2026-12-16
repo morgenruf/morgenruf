@@ -60,6 +60,29 @@ _ACTIVE_CHECK_SECONDS = 60
 # is reconciled with Slack only every few hours, so without this someone
 # deactivated in Slack kept their dashboard session until the next sync.
 _SLACK_CHECK_SECONDS = 600
+# The sliding window above lets a session that keeps being used live forever,
+# a copied cookie included. Past this age from sign-in it ends regardless.
+_MAX_SESSION_SECONDS = 30 * 24 * 3600
+
+
+def _end_session():
+    session.clear()
+    if request.path.startswith("/dashboard/api/"):
+        return jsonify({"error": "Unauthorized"}), 401
+    return redirect("/dashboard/login")
+
+
+def _sign_out_everywhere() -> None:
+    """End this session and every other one its person holds, then clear the cookie."""
+    import time  # noqa: PLC0415
+
+    team_id, user_id = session.get("team_id"), session.get("user_id")
+    session.clear()
+    if team_id and user_id:
+        try:
+            db.revoke_sessions(team_id, user_id, int(time.time()))
+        except Exception as exc:
+            logger.warning("could not revoke sessions for %s: %s", user_id, exc)
 
 
 def _still_in_slack(team_id: str, user_id: str) -> bool | None:
@@ -103,12 +126,18 @@ def _session_revoked():
 
     now = int(time.time())
     try:
+        issued_at = int(session.get("issued_at") or 0)
+    except (TypeError, ValueError):
+        issued_at = 0
+    if issued_at and now - issued_at > _MAX_SESSION_SECONDS:
+        return _end_session()
+    try:
         if now - int(session.get("active_checked_at") or 0) < _ACTIVE_CHECK_SECONDS:
             return None
     except (TypeError, ValueError):
         pass
     try:
-        active = db.session_member_active(session.get("team_id") or "", session.get("user_id") or "")
+        active = db.session_member_active(session.get("team_id") or "", session.get("user_id") or "", issued_at)
     except Exception as exc:
         logger.warning("session check DB error: %s", exc)
         return jsonify({"error": "Service unavailable"}), 503
@@ -130,10 +159,12 @@ def _session_revoked():
                 except Exception as exc:
                     logger.warning("could not mark %s inactive: %s", user_id, exc)
     if not active:
-        session.clear()
-        if request.path.startswith("/dashboard/api/"):
-            return jsonify({"error": "Unauthorized"}), 401
-        return redirect("/dashboard/login")
+        return _end_session()
+    if not issued_at:
+        # A cookie from before sessions were stamped: its age is unknown, so
+        # the cap counts from now. Stamped only here, after the check above
+        # ran with issued_at 0, so a sign out before now still refused it.
+        session["issued_at"] = now
     session["active_checked_at"] = now
     return None
 
@@ -286,9 +317,12 @@ def dashboard():
         result = consume_login_token(token)
         if result:
             team_id, user_id = result
+            import time  # noqa: PLC0415
+
+            session.clear()
             session["team_id"] = team_id
             session["user_id"] = user_id
-            session.pop("csrf_token", None)
+            session["issued_at"] = int(time.time())
             try:
                 inst = db.get_installation(team_id)
                 session["team_name"] = inst["team_name"] if inst else team_id
@@ -319,7 +353,7 @@ def open_in_slack():
 
 @browser_bp.route("/dashboard/logout")
 def logout():
-    session.clear()
+    _sign_out_everywhere()
     return redirect("/dashboard/login")
 
 
@@ -2307,7 +2341,7 @@ def _public_schedule_ids(team_id: str) -> set:
 @dashboard_bp.alt_response(403, schema=schemas.Error)
 @dashboard_bp.response(200, schemas.Ok)
 def api_logout():
-    session.clear()
+    _sign_out_everywhere()
     return {"ok": True}
 
 

@@ -6,6 +6,7 @@ never exposes test sessions or replaces its database/integration adapters.
 
 from __future__ import annotations
 
+import time
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 
@@ -635,7 +636,7 @@ def create_test_app(patcher=None):
             "get_workspace_config": lambda team: deepcopy(state.workspace),
             "upsert_workspace_config": lambda team, **fields: state.workspace.update(fields),
             "get_member_role": lambda team, user: state.roles.get(user, "member"),
-            "session_member_active": lambda team, user: any(
+            "session_member_active": lambda team, user, issued_at=0: any(
                 m["user_id"] == user and m.get("active", True) for m in state.members
             ),
             "can_administer": lambda team, user, module=None: (
@@ -988,7 +989,7 @@ def create_test_app(patcher=None):
             "standup-admin": "U_LEAD",
         }.get(role, "U_MEMBER")
         session.clear()
-        session.update(team_id=state.team_id, team_name=state.team_name, user_id=user_id)
+        session.update(team_id=state.team_id, team_name=state.team_name, user_id=user_id, issued_at=int(time.time()))
         return jsonify(role=role, csrf_token=csrf_token())
 
     @app.post("/__test__/reset")

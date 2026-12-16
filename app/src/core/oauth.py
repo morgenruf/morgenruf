@@ -246,6 +246,7 @@ def oauth_callback():
     session["team_id"] = team_id
     session["team_name"] = team_name
     session["user_id"] = authed_user_id
+    session["issued_at"] = int(time.time())
     token = _make_login_token(team_id, authed_user_id)
     return redirect(f"{_APP_URL}/dashboard?t={token}")
 

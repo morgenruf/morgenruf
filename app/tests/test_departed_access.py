@@ -74,7 +74,9 @@ def test_the_session_check_is_cached_briefly(monkeypatch):
     app = create_test_app(monkeypatch)
     client = app.test_client()
     calls = []
-    monkeypatch.setattr(dashboard.db, "session_member_active", lambda team, user: calls.append(user) or True)
+    monkeypatch.setattr(
+        dashboard.db, "session_member_active", lambda team, user, issued_at=0: calls.append(user) or True
+    )
     client.post("/__test__/session?role=member")
     for _ in range(3):
         assert client.get("/dashboard/api/me").status_code == 200
@@ -88,12 +90,25 @@ def test_sessions_expire_after_a_week_idle(monkeypatch):
 
 @pytest.mark.parametrize(
     ("row", "expected"),
-    [((True, True), True), ((True, None), True), ((True, False), False), ((False, True), False), (None, False)],
+    [
+        ((True, True, None), True),
+        ((True, None, None), True),
+        ((True, False, None), False),
+        ((False, True, None), False),
+        (None, False),
+    ],
 )
 def test_session_member_active(monkeypatch, row, expected):
     _, db_conn = _cursor(row)
     monkeypatch.setattr(db, "db_conn", db_conn)
     assert db.session_member_active("T1", "U1") is expected
+
+
+@pytest.mark.parametrize(("issued_at", "expected"), [(0, False), (999, False), (1000, True), (2000, True)])
+def test_a_session_issued_before_sign_out_is_refused(monkeypatch, issued_at, expected):
+    _, db_conn = _cursor((True, True, 1000))
+    monkeypatch.setattr(db, "db_conn", db_conn)
+    assert db.session_member_active("T1", "U1", issued_at) is expected
 
 
 # Installer admin.
