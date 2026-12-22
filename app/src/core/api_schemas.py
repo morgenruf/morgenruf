@@ -118,6 +118,7 @@ Standup = model(
                 "feed_token",
                 "manager_email",
                 "next_run",
+                "time_mode",
             )
         },
         **{
@@ -143,6 +144,10 @@ Standup = model(
         "reminder_minutes": integer(),
         "nudge_minutes_before": integer(),
         "registration_error": string(allow_none=True),
+        # Local time mode only: why the report leaves someone too little time
+        # to answer, and the shortest window in hours. Null when all is well.
+        "local_time_warning": string(allow_none=True),
+        "local_window_min_hours": integer(allow_none=True),
         # Whether the viewer may change this standup: an admin, a Standups
         # admin, or one of its managers.
         "can_manage": boolean(),
@@ -176,6 +181,7 @@ class StandupInput(ApiSchema):
     digest_enabled = fields.Boolean()
     nudge_missing = fields.Boolean()
     nudge_minutes_before = fields.Integer(validate=validate.Range(min=1))
+    time_mode = fields.String(validate=validate.OneOf(["fixed", "local"]))
     group_by = fields.String()
     edit_window = fields.String(validate=validate.OneOf(["report", "4h", "none"]))
     post_to_thread = fields.Boolean()

@@ -435,3 +435,124 @@ class TestDeliveryFailureIsPrivate:
         with patch_modules({"src.core.db": db}):
             sched_mod._notify_delivery_failure(client, "T1", "CSTANDUP", 1, 1)
         client.chat_postMessage.assert_not_called()
+
+
+class TestLocalTimeMode(_SyncTestBase):
+    """#333: a local time standup asks each person at their own time."""
+
+    def _local_db(self, **overrides):
+        row = _schedule_row(time_mode="local", schedule_tz="America/Los_Angeles", nudge_missing=True, **overrides)
+        db = _make_db(schedules=[row], installations=[_installation_row()])
+        db.get_standup_schedule.return_value = row
+        db.get_active_members.return_value = [
+            {"user_id": "U1", "real_name": "Aiko", "tz": "Asia/Tokyo"},
+            {"user_id": "U2", "real_name": "Priya", "tz": "America/Los_Angeles"},
+        ]
+        db.is_skipped_today.return_value = False
+        db.is_on_vacation.return_value = False
+        db.get_today_standups.return_value = []
+        return db
+
+    def test_registers_ticks_on_the_same_job_ids(self):
+        self.sync(self._local_db())
+        job = self.scheduler.get_job("schedule_T1_1")
+        assert job.func is sched_mod._local_time_tick
+        assert job.args[-1] == "standup"
+        assert self.scheduler.get_job("reminder_schedule_T1_1").args[-1] == "reminder"
+        assert self.scheduler.get_job("nudge_local_T1_1").args[-1] == "nudge"
+        assert self.scheduler.get_job("weekend_reminder_schedule_T1_1") is None
+        # The report and the closing nudge stay single, in the reference zone.
+        assert self.scheduler.get_job("report_schedule_T1_1").func is sched_mod._post_scheduled_report
+        assert self.scheduler.get_job("nudge_missing_T1_1").func is sched_mod._nudge_missing
+
+    def test_switching_mode_reregisters(self):
+        db = self._local_db()
+        db.get_all_active_schedules.return_value = [_schedule_row()]
+        self.sync(db)
+        assert self.scheduler.get_job("schedule_T1_1").func is sched_mod._send_standup_to_workspace
+        self.sync(self._local_db())
+        assert self.scheduler.get_job("schedule_T1_1").func is sched_mod._local_time_tick
+
+    def test_tick_dms_only_the_zone_that_is_due(self):
+        db = self._local_db()
+        # 10:00 in Tokyo on Wednesday 2026-12-16.
+        now = sched_mod.datetime(2026, 12, 16, 1, 0, tzinfo=sched_mod.timezone.utc)
+        with (
+            patch_modules({"src.core.db": db}),
+            patch.object(sched_mod, "WebClient"),
+            patch.object(sched_mod, "is_company_holiday", return_value=False),
+            patch.object(sched_mod.state_store, "blocks_scheduled_dm", return_value=False),
+            patch.object(sched_mod.state_store, "start"),
+            patch.object(sched_mod, "_slack_dm_with_retry") as dm,
+            patch.object(sched_mod, "datetime", wraps=sched_mod.datetime) as dt,
+        ):
+            dt.now.return_value = now
+            sched_mod._local_time_tick("T1", "xoxb-test", 1, "standup")
+        assert [c.args[1] for c in dm.call_args_list] == ["U1"]
+
+    def test_tick_with_nothing_due_touches_no_slack(self):
+        db = self._local_db()
+        now = sched_mod.datetime(2026, 12, 16, 12, 0, tzinfo=sched_mod.timezone.utc)
+        with (
+            patch_modules({"src.core.db": db}),
+            patch.object(sched_mod, "WebClient") as client_cls,
+            patch.object(sched_mod, "datetime", wraps=sched_mod.datetime) as dt,
+        ):
+            dt.now.return_value = now
+            sched_mod._local_time_tick("T1", "xoxb-test", 1, "standup")
+        client_cls.assert_not_called()
+
+    def test_answers_are_dated_in_the_members_zone(self):
+        db = self._local_db()
+        db.get_member_tz.return_value = "Asia/Tokyo"
+        with (
+            patch_modules({"src.core.db": db}),
+            patch.object(sched_mod, "local_today", side_effect=lambda tz: tz) as today,
+        ):
+            assert sched_mod.standup_local_date("T1", 1, "U1") == "Asia/Tokyo"
+            today.reset_mock()
+            db.get_standup_schedule.return_value = _schedule_row()
+            assert sched_mod.standup_local_date("T1", 1, "U1") == "Europe/Amsterdam"
+
+    def test_next_run_is_the_earliest_member_zone(self):
+        row = _schedule_row(time_mode="local", schedule_tz="America/Los_Angeles")
+        # 09:30 in Tokyo, 16:30 the day before in Los Angeles.
+        now = sched_mod.datetime(2026, 12, 16, 0, 30, tzinfo=sched_mod.timezone.utc)
+        alone = sched_mod.next_run_at(row, now)
+        with_tokyo = sched_mod.next_run_at(row, now, zones={"Asia/Tokyo"})
+        assert with_tokyo < alone
+        assert with_tokyo.astimezone(sched_mod.timezone.utc).hour == 1
+
+    def test_closing_nudge_skips_people_nudged_after_their_own_dm(self):
+        db = self._local_db()
+        db.get_standups_for_schedule.return_value = []
+        roster = MagicMock()
+        roster.eligible_members.return_value = [MagicMock(user_id="U1"), MagicMock(user_id="U2")]
+        client = MagicMock()
+        with (
+            patch_modules({"src.core.db": db, "src.core.roster": roster}),
+            patch.object(sched_mod, "is_company_holiday", return_value=False),
+            patch.object(sched_mod, "_fresh_bot_token", return_value="xoxb-test"),
+            patch("slack_sdk.WebClient", return_value=client),
+        ):
+            sched_mod._nudge_missing("T1", "xoxb-test", 1)
+            assert [c.kwargs["channel"] for c in client.chat_postMessage.call_args_list] == ["U2"]
+            client.reset_mock()
+            sched_mod._nudge_missing("T1", "xoxb-test", 1, due_zones={"Asia/Tokyo": sched_mod.date(2026, 12, 16)})
+            assert [c.kwargs["channel"] for c in client.chat_postMessage.call_args_list] == ["U1"]
+
+    def test_weekend_reminder_follows_each_persons_friday(self):
+        db = self._local_db(weekend_reminder=True)
+        self.sync(db)
+        assert self.scheduler.get_job("weekend_reminder_schedule_T1_1").args[-1] == "weekend"
+        # 10:00 Friday in Tokyo is 01:00 UTC Friday 2026-12-18; Thursday's is not a match.
+        for when, expected in (((2026, 12, 18, 1, 0), ["U1"]), ((2026, 12, 17, 1, 0), [])):
+            with (
+                patch_modules({"src.core.db": db}),
+                patch.object(sched_mod, "_send_reminder_to_workspace") as remind,
+                patch.object(sched_mod, "datetime", wraps=sched_mod.datetime) as dt,
+            ):
+                dt.now.return_value = sched_mod.datetime(*when, tzinfo=sched_mod.timezone.utc)
+                sched_mod._local_time_tick("T1", "xoxb-test", 1, "weekend")
+            zones = list(remind.call_args.kwargs["due_zones"]) if remind.called else []
+            assert (["U1"] if zones == ["Asia/Tokyo"] else []) == expected

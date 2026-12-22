@@ -30,13 +30,13 @@ def test_people_on_leave_are_not_nudged():
 
 
 def test_someone_who_skipped_today_is_not_nudged():
-    assert "is_skipped_today(team_id, uid, for_date=local_day)" in _source()
+    assert "is_skipped_today(team_id, uid, for_date=day_of[uid])" in _source()
 
 
 def test_someone_who_already_answered_is_not_nudged():
     src = _source()
     assert "get_standups_for_schedule" in src
-    assert "uid not in answered" in src
+    assert "(uid, day_of[uid]) not in answered" in src
 
 
 def test_only_people_on_this_standup_are_considered():

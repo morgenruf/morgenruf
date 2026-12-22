@@ -36,6 +36,14 @@ class Item:
 # Newest first.
 ITEMS: tuple[Item, ...] = (
     Item(
+        id="2026-12-local-standup-times",
+        published=date(2026, 12, 22),
+        text="*Standups at everyone's own 09:00.* Set a standup to local time and each person is asked "
+        "at that time in their own timezone, with one report for the whole team. Find it on the "
+        "standup's Schedule tab in the dashboard.",
+        module="standup",
+    ),
+    Item(
         id="2026-11-channel-kudos",
         published=date(2026, 11, 20),
         text="*Give kudos right in the channel.* Write `@teammate`, your kudos emoji and a reason in any "

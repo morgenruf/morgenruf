@@ -23,11 +23,12 @@ from flask_smorest import Blueprint
 
 import src.core.db as db
 from src.core import api_schemas as schemas
-from src.core import feedback, rate_limit
+from src.core import feedback, local_time, rate_limit
 from src.core.api import api_errors, csrf_token
 from src.core.oauth import consume_login_token
 from src.core.schedule_validation import DEFAULT_QUESTIONS, schedule_config_error, schedule_payload_error
 from src.core.scopes import SCOPE_STRING
+from src.core.timezones import local_today
 from src.core.url_guard import is_safe_webhook_url
 
 logger = logging.getLogger(__name__)
@@ -363,7 +364,7 @@ def logout():
 # ---------------------------------------------------------------------------
 
 
-def _next_run(row: dict) -> str:
+def _next_run(row: dict, zones: set[str] | None = None) -> str:
     """When this schedule next fires, ISO 8601 in its own timezone, or "".
 
     Derived from the schedule's own config, so it is the same answer here in the
@@ -375,7 +376,7 @@ def _next_run(row: dict) -> str:
     try:
         from src.core.scheduler import next_run_at  # noqa: PLC0415
 
-        moment = next_run_at(row)
+        moment = next_run_at(row, zones=zones)
     except Exception as exc:
         logger.debug("Could not compute next run for schedule %s: %s", row.get("id"), exc)
         return ""
@@ -419,6 +420,19 @@ def _schedule_to_standup(row: dict, workspace: dict | None = None) -> dict:
         schedule_days = raw_days
 
     ws = workspace if workspace is not None else {}
+
+    # Local time mode (#333): the participants' zones decide the next run, and
+    # whether the report leaves any of them too little time.
+    warning, window_hours, zones = None, None, None
+    if local_time.is_local(row):
+        try:
+            members = db.get_active_members(row["team_id"]) if row.get("team_id") else []
+            anchor = local_time.anchor_zone(row)
+            wanted = set(participants)
+            zones = {local_time.zone_or(m.get("tz"), anchor) for m in members if not wanted or m["user_id"] in wanted}
+            warning, window_hours = local_time.window_warning(row, members, local_today(anchor))
+        except Exception as exc:
+            logger.debug("Could not check local times for schedule %s: %s", row.get("id"), exc)
 
     def _ws(key, default=""):
         """Workspace value, falling back to the row for older callers."""
@@ -475,7 +489,10 @@ def _schedule_to_standup(row: dict, workspace: dict | None = None) -> dict:
         "registration_error": schedule_config_error(row) if row.get("active", True) else None,
         # #119: when it next fires, so a standup that runs can be told apart from
         # one that silently never will.
-        "next_run": _next_run(row),
+        "next_run": _next_run(row, zones),
+        "time_mode": row.get("time_mode") or "fixed",
+        "local_time_warning": warning,
+        "local_window_min_hours": window_hours,
         # Filled in per viewer by the routes that know who is asking.
         "can_manage": False,
         "managers": [],
@@ -634,6 +651,7 @@ def api_create_standup(data):
                     "nudge_minutes_before",
                     "group_by",
                     "sync_with_channel",
+                    "time_mode",
                 )
                 if key in data
             },
@@ -689,6 +707,7 @@ def api_update_standup(data, standup_id: str):
             "nudge_minutes_before",
             "group_by",
             "sync_with_channel",
+            "time_mode",
         ):
             if field in data:
                 kwargs[field] = data[field]

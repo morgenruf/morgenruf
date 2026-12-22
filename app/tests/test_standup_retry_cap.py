@@ -88,7 +88,7 @@ class TestRetryCarriesItsAttempt:
         fake = MagicMock()
         with patch.object(sched_mod, "_scheduler", fake):
             sched_mod._schedule_standup_retry("T1", "xoxb", "C1", 32, delay_seconds=300, attempt=2)
-        assert fake.add_job.call_args.kwargs["kwargs"] == {"retry_attempt": 2}
+        assert fake.add_job.call_args.kwargs["kwargs"] == {"retry_attempt": 2, "due_zones": None}
 
 
 def test_error_code_is_read_from_the_slack_response():

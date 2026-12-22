@@ -2453,6 +2453,14 @@
           "linear_team": {
             "type": "string"
           },
+          "local_time_warning": {
+            "nullable": true,
+            "type": "string"
+          },
+          "local_window_min_hours": {
+            "nullable": true,
+            "type": "integer"
+          },
           "manager_digest_enabled": {
             "type": "boolean"
           },
@@ -2532,6 +2540,9 @@
           "sync_with_channel": {
             "type": "boolean"
           },
+          "time_mode": {
+            "type": "string"
+          },
           "zendesk_base_url": {
             "type": "string"
           }
@@ -2553,6 +2564,8 @@
           "id",
           "jira_base_url",
           "linear_team",
+          "local_time_warning",
+          "local_window_min_hours",
           "manager_digest_enabled",
           "manager_email",
           "managers",
@@ -2575,6 +2588,7 @@
           "schedule_tz",
           "sort_order",
           "sync_with_channel",
+          "time_mode",
           "zendesk_base_url"
         ],
         "type": "object"
@@ -2699,6 +2713,13 @@
           },
           "sync_with_channel": {
             "type": "boolean"
+          },
+          "time_mode": {
+            "enum": [
+              "fixed",
+              "local"
+            ],
+            "type": "string"
           }
         },
         "type": "object"

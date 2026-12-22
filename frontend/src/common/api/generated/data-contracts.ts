@@ -1147,6 +1147,8 @@ export interface Standup {
   id: number;
   jira_base_url: string;
   linear_team: string;
+  local_time_warning: string | null;
+  local_window_min_hours: number | null;
   manager_digest_enabled: boolean;
   manager_email: string;
   managers: string[];
@@ -1169,6 +1171,7 @@ export interface Standup {
   schedule_tz: string;
   sort_order: string;
   sync_with_channel: boolean;
+  time_mode: string;
   zendesk_base_url: string;
 }
 
@@ -1205,6 +1208,7 @@ export interface StandupInput {
   schedule_time?: string;
   schedule_tz?: string;
   sync_with_channel?: boolean;
+  time_mode?: "fixed" | "local";
 }
 
 export interface StandupManagers {
