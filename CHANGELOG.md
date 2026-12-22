@@ -5,6 +5,19 @@ Format: [Keep a Changelog](https://keepachangelog.com) | Versioning: [SemVer](ht
 
 ## [Unreleased]
 
+## [1.9.46] - 2026-12-22
+
+### Changed
+- sentry-sdk 3.0.2. The Sentry init keeps the 2.x behaviour: breadcrumbs from
+  WARNING, events from ERROR, no Sentry logs, and the documented equivalent of
+  `send_default_pii=False`, plus a denylist so stack frame variables named like
+  tokens, secrets or keys are not sent. Only matters when `SENTRY_DSN` is set.
+- cryptography 51.0.1, httpx 0.29, slack-bolt 1.31.2, slack-sdk 3.52.0,
+  prometheus-client 0.27.0, posthog 8.17.7, resend 2.58.0, redis 8.2.1,
+  pyyaml 6.0.5.
+- Frontend: motion 15, @testing-library/jest-dom 8, and minor and patch
+  updates to 18 packages. github/codeql-action 4.39.7.
+
 ## [1.9.45] - 2026-12-22
 
 ### Added
