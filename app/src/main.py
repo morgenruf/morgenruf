@@ -13,15 +13,35 @@ from sentry_sdk.integrations.flask import FlaskIntegration
 from sentry_sdk.integrations.logging import LoggingIntegration
 
 _sentry_dsn = os.environ.get("SENTRY_DSN", "")
+_SENTRY_DENY = ["forwarded", "-ip", "remote-", "via", "-user"]
 if _sentry_dsn:
     sentry_sdk.init(
         dsn=_sentry_dsn,
         integrations=[
             FlaskIntegration(),
-            LoggingIntegration(level=logging.WARNING, event_level=logging.ERROR),
+            # Breadcrumbs from WARNING, events from ERROR, and no Sentry logs:
+            # what 2.x did before `level` was renamed to `breadcrumb_level`.
+            LoggingIntegration(breadcrumb_level=logging.WARNING, event_level=logging.ERROR, level=None),
         ],
         traces_sample_rate=0.1,
         environment=os.environ.get("SENTRY_ENV", "production"),
+        # sentry-sdk 3 collects more by default than 2.x did and no longer
+        # scrubs stack frame variables, which here can hold Slack tokens. This
+        # is its documented equivalent of the old send_default_pii=False, plus
+        # a denylist for local variables.
+        data_collection={
+            "user_info": False,
+            "http_bodies": [],
+            "graphql": {"document": False, "variables": False},
+            "gen_ai": {"inputs": False, "outputs": False},
+            "mcp": {"inputs": False, "outputs": False},
+            "database_query_data": False,
+            "queues": False,
+            "http_headers": {"request": {"mode": "denylist", "terms": _SENTRY_DENY}},
+            "cookies": {"mode": "denylist", "terms": _SENTRY_DENY},
+            "url_query_params": {"mode": "denylist", "terms": _SENTRY_DENY},
+            "stack_frame_variables": {"mode": "denylist", "terms": ["token", "secret", "key", "dsn"]},
+        },
     )
     logging.getLogger(__name__).info("Sentry error monitoring enabled")
 
