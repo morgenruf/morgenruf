@@ -5,6 +5,15 @@ Format: [Keep a Changelog](https://keepachangelog.com) | Versioning: [SemVer](ht
 
 ## [Unreleased]
 
+## [1.9.47] - 2026-12-22
+
+### Changed
+- slack-sdk 3.53.0, resend 2.60.0, mcp 2.4.0, sentry-sdk 3.1.0, posthog
+  8.19.1, OpenTelemetry exporter 1.46.2 with distro and instrumentations
+  0.67b2.
+- Frontend: minor and patch updates to @tanstack/react-query, @base-ui/react,
+  lucide-react, react-hook-form, @hookform/resolvers and @playwright/test.
+
 ## [1.9.46] - 2026-12-22
 
 ### Changed
