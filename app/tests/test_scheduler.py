@@ -460,6 +460,7 @@ class TestLocalTimeMode(_SyncTestBase):
         assert job.args[-1] == "standup"
         assert self.scheduler.get_job("reminder_schedule_T1_1").args[-1] == "reminder"
         assert self.scheduler.get_job("nudge_local_T1_1").args[-1] == "nudge"
+        assert self.scheduler.get_job("weekend_reminder_schedule_T1_1") is None
         # The report and the closing nudge stay single, in the reference zone.
         assert self.scheduler.get_job("report_schedule_T1_1").func is sched_mod._post_scheduled_report
         assert self.scheduler.get_job("nudge_missing_T1_1").func is sched_mod._nudge_missing
@@ -539,3 +540,19 @@ class TestLocalTimeMode(_SyncTestBase):
             client.reset_mock()
             sched_mod._nudge_missing("T1", "xoxb-test", 1, due_zones={"Asia/Tokyo": sched_mod.date(2026, 12, 16)})
             assert [c.kwargs["channel"] for c in client.chat_postMessage.call_args_list] == ["U1"]
+
+    def test_weekend_reminder_follows_each_persons_friday(self):
+        db = self._local_db(weekend_reminder=True)
+        self.sync(db)
+        assert self.scheduler.get_job("weekend_reminder_schedule_T1_1").args[-1] == "weekend"
+        # 10:00 Friday in Tokyo is 01:00 UTC Friday 2026-12-18; Thursday's is not a match.
+        for when, expected in (((2026, 12, 18, 1, 0), ["U1"]), ((2026, 12, 17, 1, 0), [])):
+            with (
+                patch_modules({"src.core.db": db}),
+                patch.object(sched_mod, "_send_reminder_to_workspace") as remind,
+                patch.object(sched_mod, "datetime", wraps=sched_mod.datetime) as dt,
+            ):
+                dt.now.return_value = sched_mod.datetime(*when, tzinfo=sched_mod.timezone.utc)
+                sched_mod._local_time_tick("T1", "xoxb-test", 1, "weekend")
+            zones = list(remind.call_args.kwargs["due_zones"]) if remind.called else []
+            assert (["U1"] if zones == ["Asia/Tokyo"] else []) == expected

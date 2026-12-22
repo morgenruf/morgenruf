@@ -64,6 +64,7 @@ import {
   standupDefaults,
   validTimezone,
   weekdays,
+  westernmostZone,
   workspaceSettingFields,
 } from './form-utils';
 import {
@@ -780,7 +781,23 @@ export function StandupEditor({
                       items={timeModeOptions}
                       disabled={save.isPending}
                       onValueChange={(value) => {
-                        if (value !== null) field.onChange(value);
+                        if (value === null) return;
+                        field.onChange(value);
+                        if (value !== 'local') return;
+                        // The report runs in the reference zone, so it has
+                        // to be the westernmost one for everyone to be asked
+                        // before it posts.
+                        const picked = new Set(values.participants ?? []);
+                        const west = westernmostZone(
+                          members
+                            .filter(
+                              (member) =>
+                                picked.size === 0 || picked.has(member.id),
+                            )
+                            .map((member) => member.tz),
+                        );
+                        if (west)
+                          setValue('schedule_tz', west, { shouldDirty: true });
                       }}
                     >
                       <Field

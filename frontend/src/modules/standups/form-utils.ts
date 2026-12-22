@@ -111,3 +111,24 @@ export function validTimezone(value: string) {
     return false;
   }
 }
+
+/** Minutes east of UTC for `timeZone` at `at`. */
+export function utcOffsetMinutes(timeZone: string, at = new Date()) {
+  const name =
+    new Intl.DateTimeFormat('en-US', { timeZone, timeZoneName: 'longOffset' })
+      .formatToParts(at)
+      .find((part) => part.type === 'timeZoneName')?.value ?? 'GMT';
+  const match = /GMT([+-])(\d{2}):(\d{2})/.exec(name);
+  if (!match) return 0;
+  return (
+    (match[1] === '-' ? -1 : 1) * (Number(match[2]) * 60 + Number(match[3]))
+  );
+}
+
+/** The zone furthest west, the right reference for a local time standup's report. */
+export function westernmostZone(zones: (string | null | undefined)[]) {
+  const valid = [...new Set(zones)].filter(
+    (zone): zone is string => !!zone && validTimezone(zone),
+  );
+  return valid.sort((a, b) => utcOffsetMinutes(a) - utcOffsetMinutes(b))[0];
+}

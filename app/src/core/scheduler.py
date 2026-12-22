@@ -1430,7 +1430,7 @@ def _default_report_time(schedule_time: str) -> str:
 def _local_time_tick(team_id: str, bot_token: str, schedule_id: int, kind: str) -> None:
     """One firing of a local time standup's tick: act for the zones that are due.
 
-    `kind` is "standup", "reminder" or "nudge". The zones checked are the
+    `kind` is "standup", "reminder", "weekend" or "nudge". The zones checked are the
     participants' own and the reference zone, which also covers anyone with no
     timezone yet. Most firings find nothing due and return after two queries.
     """
@@ -1447,21 +1447,24 @@ def _local_time_tick(team_id: str, bot_token: str, schedule_id: int, kind: str) 
         if not wanted or m["user_id"] in wanted
     }
     reminder_minutes = int(schedule.get("reminder_minutes") or 0)
-    offset = {"standup": 0, "reminder": -reminder_minutes, "nudge": local_time.NUDGE_AFTER_OPEN_MINUTES}[kind]
-    due = local_time.due_zones(zones, schedule, offset, datetime.now(tz=timezone.utc))
+    offset = {"reminder": -reminder_minutes, "nudge": local_time.NUDGE_AFTER_OPEN_MINUTES}.get(kind, 0)
+    # The weekend reminder goes out at standup time on each person's Friday.
+    days = {**schedule, "schedule_days": "fri"} if kind == "weekend" else schedule
+    due = local_time.due_zones(zones, days, offset, datetime.now(tz=timezone.utc))
     if not due:
         return
     logger.info("Local time %s for %s/%s: %s", kind, team_id, schedule_id, sorted(due))
     if kind == "standup":
         _send_standup_to_workspace(team_id, bot_token, schedule.get("channel_id") or "", schedule_id, due_zones=due)
-    elif kind == "reminder":
-        _send_reminder_to_workspace(team_id, bot_token, reminder_minutes, schedule_id, due_zones=due)
+    elif kind in ("reminder", "weekend"):
+        minutes = reminder_minutes if kind == "reminder" or reminder_minutes > 0 else 0
+        _send_reminder_to_workspace(team_id, bot_token, minutes, schedule_id, due_zones=due)
     else:
         _nudge_missing(team_id, bot_token, schedule_id, due_zones=due)
 
 
 def _register_local_ticks(scheduler: BackgroundScheduler, schedule: dict) -> None:
-    """The DM, reminder and early nudge jobs of a local time standup.
+    """The DM, reminder, weekend reminder and early nudge jobs of a local time standup.
 
     Each fires every 15 minutes, on the UTC minutes its local time can fall on,
     and reuses the job id the fixed mode job has, so the sync and the
@@ -1475,6 +1478,8 @@ def _register_local_ticks(scheduler: BackgroundScheduler, schedule: dict) -> Non
     ticks = [("standup", 0, f"schedule_{team_id}_{schedule_id}")]
     if reminder_minutes > 0:
         ticks.append(("reminder", -reminder_minutes, f"reminder_schedule_{team_id}_{schedule_id}"))
+    if schedule.get("weekend_reminder") or reminder_minutes == -1:
+        ticks.append(("weekend", 0, f"weekend_reminder_schedule_{team_id}_{schedule_id}"))
     if schedule.get("nudge_missing"):
         ticks.append(("nudge", local_time.NUDGE_AFTER_OPEN_MINUTES, f"nudge_local_{team_id}_{schedule_id}"))
     for kind, offset, job_id in ticks:
@@ -1517,8 +1522,8 @@ def register_schedule_job(scheduler: BackgroundScheduler, schedule: dict) -> Non
 
     hour, minute = schedule_time.split(":")
     tz = pytz.timezone(canonical_tz(schedule_tz))
-    # Local time mode swaps the DM, reminder and early nudge for ticks. The
-    # report, weekend reminder and closing nudge run in the reference zone.
+    # Local time mode swaps the DM, reminders and early nudge for ticks. The
+    # report and closing nudge run in the reference zone.
     local_mode = local_time.is_local(schedule)
     if local_mode:
         _register_local_ticks(scheduler, schedule)
@@ -1553,7 +1558,7 @@ def register_schedule_job(scheduler: BackgroundScheduler, schedule: dict) -> Non
         )
 
     weekend_reminder = bool(schedule.get("weekend_reminder")) or reminder_minutes == -1
-    if weekend_reminder:
+    if weekend_reminder and not local_mode:
         scheduler.add_job(
             _send_reminder_to_workspace,
             trigger=CronTrigger(hour=int(hour), minute=int(minute), day_of_week="fri", timezone=tz),
