@@ -5,6 +5,13 @@ Format: [Keep a Changelog](https://keepachangelog.com) | Versioning: [SemVer](ht
 
 ## [Unreleased]
 
+## [1.9.48] - 2026-12-22
+
+### Fixed
+- The stdio MCP server published every tool as taking one required
+  "arguments" object. It now publishes each tool's real parameters, the same
+  as the HTTP endpoint.
+
 ## [1.9.47] - 2026-12-22
 
 ### Changed
