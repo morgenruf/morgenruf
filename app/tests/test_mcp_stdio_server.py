@@ -52,3 +52,25 @@ def test_a_blank_team_id_is_treated_as_missing(monkeypatch):
 def test_a_team_id_is_returned_trimmed(monkeypatch):
     monkeypatch.setenv("MCP_TEAM_ID", " T01EXAMPLE ")
     assert stdio._team_id() == "T01EXAMPLE"
+
+
+def test_stdio_tools_publish_the_http_input_schema():
+    import asyncio
+
+    stdio.register_all()
+    published = {t.name: t.input_schema for t in asyncio.run(stdio.server.list_tools())}
+    for tool in TOOLS:
+        schema = tool["inputSchema"]
+        assert set(published[tool["name"]]["properties"]) == set(schema["properties"])
+        assert set(published[tool["name"]].get("required", [])) == set(schema.get("required", []))
+
+
+def test_stdio_call_passes_only_given_arguments(monkeypatch):
+    import asyncio
+
+    seen = {}
+    monkeypatch.setenv("MCP_TEAM_ID", "T1")
+    monkeypatch.setattr(stdio, "_call_tool", lambda name, args, team: seen.update(args=args) or "ok")
+    stdio.register_all()
+    asyncio.run(stdio.server.call_tool("search_standups", {"query": "db"}))
+    assert seen["args"] == {"query": "db"}

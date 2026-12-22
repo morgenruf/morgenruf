@@ -31,6 +31,7 @@ Example claude_desktop_config.json:
 
 from __future__ import annotations
 
+import inspect
 import logging
 import os
 import sys
@@ -47,6 +48,8 @@ from src.modules.mcp.http import TOOLS, _call_tool  # noqa: E402
 logger = logging.getLogger(__name__)
 
 server = MCPServer(name="morgenruf")
+
+_JSON_TYPES = {"string": str, "integer": int, "number": float, "boolean": bool}
 
 
 def _team_id() -> str:
@@ -65,8 +68,24 @@ def _register(tool: dict) -> None:
     name = tool["name"]
 
     async def handler(**arguments: object) -> str:
-        return _call_tool(name, dict(arguments), _team_id())
+        # Optional arguments the caller left out arrive as None; drop them so
+        # the tool sees the same input as over HTTP.
+        args = {k: v for k, v in arguments.items() if v is not None}
+        return _call_tool(name, args, _team_id())
 
+    # MCPServer builds the input schema from the signature, and **kwargs would
+    # publish one required "arguments" object. Give it the real parameters.
+    schema = tool.get("inputSchema") or {}
+    required = set(schema.get("required", []))
+    params = []
+    for prop, spec in schema.get("properties", {}).items():
+        kind = _JSON_TYPES.get(spec.get("type"), str)
+        if prop in required:
+            params.append(inspect.Parameter(prop, inspect.Parameter.KEYWORD_ONLY, annotation=kind))
+        else:
+            params.append(inspect.Parameter(prop, inspect.Parameter.KEYWORD_ONLY, annotation=kind | None, default=None))
+    handler.__signature__ = inspect.Signature(params, return_annotation=str)
+    handler.__annotations__ = {p.name: p.annotation for p in params} | {"return": str}
     handler.__name__ = name
     handler.__doc__ = tool.get("description") or name
     server.add_tool(handler, name=name, description=tool.get("description") or name)
