@@ -210,6 +210,11 @@ function ToggleField({
   );
 }
 
+const timeModeOptions = [
+  { value: 'fixed', label: 'Everyone at the same moment' },
+  { value: 'local', label: 'Each person at this time in their own timezone' },
+];
+
 const reminderOptions = [
   { value: 0, label: 'No reminder' },
   { value: 30, label: '30 minutes' },
@@ -250,6 +255,7 @@ const fieldTabs: Record<string, (typeof tabs)[number]> = {
   sync_with_channel: 'Basics',
   schedule_time: 'Schedule',
   schedule_tz: 'Schedule',
+  time_mode: 'Schedule',
   schedule_days: 'Schedule',
   reminder_minutes: 'Schedule',
   questions: 'Questions',
@@ -352,6 +358,7 @@ export function StandupEditor({
   );
   const questions = values.questions ?? [];
   const days = values.schedule_days ?? [];
+  const localTime = values.time_mode === 'local';
   const setQuestions = (next: string[]) => {
     form.clearErrors('questions');
     setValue('questions', next, { shouldDirty: true });
@@ -763,6 +770,46 @@ export function StandupEditor({
                     Your team receives a prompt on these days, in this timezone.
                   </p>
                 </div>
+                <Controller
+                  control={form.control}
+                  name="time_mode"
+                  render={({ field }) => (
+                    <Select
+                      name={field.name}
+                      value={field.value}
+                      items={timeModeOptions}
+                      disabled={save.isPending}
+                      onValueChange={(value) => {
+                        if (value !== null) field.onChange(value);
+                      }}
+                    >
+                      <Field
+                        label="Who gets asked when"
+                        name="time_mode"
+                        help={
+                          localTime
+                            ? 'The report and the closing reminder still run in the reference timezone. Pick the westernmost one your team works in, so everyone has been asked before it posts.'
+                            : undefined
+                        }
+                      >
+                        <SelectTrigger
+                          className="w-full"
+                          ref={field.ref}
+                          onBlur={field.onBlur}
+                        >
+                          <SelectValue />
+                        </SelectTrigger>
+                      </Field>
+                      <SelectContent>
+                        {timeModeOptions.map((item) => (
+                          <SelectItem key={item.value} value={item.value}>
+                            {item.label}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  )}
+                />
                 <div className="grid gap-4 sm:grid-cols-2">
                   <Field label="Time">
                     <Input
@@ -776,7 +823,9 @@ export function StandupEditor({
                     control={form.control}
                     name="schedule_tz"
                     render={({ field, fieldState }) => (
-                      <Field label="Timezone">
+                      <Field
+                        label={localTime ? 'Reference timezone' : 'Timezone'}
+                      >
                         <TimezoneSelect
                           name={field.name}
                           value={field.value}
@@ -790,6 +839,17 @@ export function StandupEditor({
                     )}
                   />
                 </div>
+
+                {localTime &&
+                  standup?.time_mode === 'local' &&
+                  standup.local_time_warning && (
+                    <p
+                      role="status"
+                      className="rounded-md bg-amber-500/10 p-3 text-sm text-amber-700 dark:text-amber-400"
+                    >
+                      {standup.local_time_warning}
+                    </p>
+                  )}
 
                 <fieldset>
                   <legend className="mb-2 text-sm font-medium">Days</legend>

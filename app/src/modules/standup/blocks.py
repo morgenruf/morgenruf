@@ -1547,6 +1547,8 @@ def app_home_configure_view(
             # This line says when the standup runs, so it shows the DM time.
             standup_time = standup.get("standup_time") or standup.get("schedule_time", "09:00")
             tz = standup.get("timezone") or standup.get("schedule_tz", "UTC")
+            if standup.get("time_mode") == "local":
+                tz = "in each person's own timezone"
             members = standup.get("members") or standup.get("participants") or []
             days = standup.get("days") or []
             if isinstance(days, str):

@@ -476,6 +476,16 @@ def remove_participants_everywhere(team_id: str, user_ids: list[str]) -> int:
             return cur.rowcount or 0
 
 
+def get_member_tz(team_id: str, user_id: str) -> str | None:
+    """The member's stored timezone, or None."""
+    sql = "SELECT tz FROM members WHERE team_id = %s AND user_id = %s"
+    with db_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute(sql, (team_id, user_id))
+            row = cur.fetchone()
+    return row[0] if row else None
+
+
 def get_active_members(team_id: str) -> list[dict]:
     """Return active members for a workspace."""
     sql = "SELECT * FROM members WHERE team_id = %s AND active = TRUE ORDER BY real_name"
@@ -1971,6 +1981,7 @@ def create_standup_schedule(team_id: str, **kwargs) -> dict:
         "digest_enabled",
         "nudge_missing",
         "nudge_minutes_before",
+        "time_mode",
         "awaiting_invite_by",
     }
     fields = {k: v for k, v in kwargs.items() if k in allowed}
@@ -2225,6 +2236,7 @@ def update_standup_schedule(team_id: str, schedule_id: int, **kwargs) -> dict | 
         "digest_enabled",
         "nudge_missing",
         "nudge_minutes_before",
+        "time_mode",
     }
     fields = {k: v for k, v in kwargs.items() if k in allowed}
     if not fields:

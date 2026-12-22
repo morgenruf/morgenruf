@@ -185,7 +185,8 @@ Profiles are readable over MCP with `get_member_profiles`.
 | | |
 |---|---|
 | **Edit window** | Answers stay editable for a configurable period after filing |
-| **Per-user timezone** | `timezone Europe/London` in a DM; schedules follow each person |
+| **Per-user timezone** | `timezone Europe/London` in a DM. Kudos allowances and coffee chat hours use it, and so does a standup set to local time |
+| **Local standup times** | A standup can ask each person at 09:00 in their own timezone, with one report for the whole team in a reference timezone you pick (the westernmost one). The editor warns when the report would post before someone has been asked |
 | **Mood** | An optional fourth question, tracked over time |
 | **Auto-linking** | Jira and GitHub references in an answer become links |
 | **Webhooks** | HMAC-signed, on `standup.completed` |

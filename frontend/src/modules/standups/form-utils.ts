@@ -39,6 +39,7 @@ export function standupDefaults(
       value?.schedule_tz ??
       Intl.DateTimeFormat().resolvedOptions().timeZone ??
       'UTC',
+    time_mode: value?.time_mode === 'local' ? 'local' : 'fixed',
     schedule_days: value
       ? value.schedule_days.filter((day): day is (typeof weekdays)[number] =>
           weekdays.includes(day as (typeof weekdays)[number]),

@@ -27,7 +27,7 @@ try:
 except ImportError:  # tracing is optional
     _otel_trace = None
 
-from src.core import metrics
+from src.core import local_time, metrics
 from src.core.schedule_validation import schedule_config_error
 from src.core.slack_users import (
     fetch_human_users,
@@ -243,6 +243,7 @@ def _schedule_standup_retry(
     schedule_id: int | None,
     delay_seconds: int = 60,
     attempt: int = 1,
+    due_zones: dict | None = None,
 ) -> None:
     """Enqueue a one-shot retry of a failed standup run after the token has been refreshed."""
     if _scheduler is None:
@@ -253,7 +254,7 @@ def _schedule_standup_retry(
             _send_standup_to_workspace,
             trigger=DateTrigger(run_date=datetime.now(tz=timezone.utc) + timedelta(seconds=delay_seconds)),
             args=[team_id, bot_token, channel_id, schedule_id],
-            kwargs={"retry_attempt": attempt},
+            kwargs={"retry_attempt": attempt, "due_zones": due_zones},
             id=retry_id,
             name=f"Retry standup {attempt} for {team_id}/{schedule_id or 'workspace'}",
             replace_existing=False,
@@ -373,15 +374,23 @@ def standup_local_date(team_id: str, schedule_id: int | None = None, user_id: st
     Without a schedule, the schedule `user_id` is most likely doing now is
     used (the same pick an ad hoc standup session makes), then the workspace
     default, then UTC.
+
+    A standup in local time mode asks each person at their own time, so its
+    answers are filed under the person's own local date (#333).
     """
     import src.core.db as db  # noqa: PLC0415
 
     tz_name = None
     try:
         if schedule_id:
-            tz_name = (db.get_standup_schedule(team_id, schedule_id) or {}).get("schedule_tz")
+            schedule = db.get_standup_schedule(team_id, schedule_id) or {}
         elif user_id:
-            tz_name = (db.get_schedule_for_user(team_id, user_id) or {}).get("schedule_tz")
+            schedule = db.get_schedule_for_user(team_id, user_id) or {}
+        else:
+            schedule = {}
+        tz_name = schedule.get("schedule_tz")
+        if user_id and local_time.is_local(schedule):
+            tz_name = local_time.zone_or(db.get_member_tz(team_id, user_id), local_time.anchor_zone(schedule))
         if not tz_name:
             tz_name = (db.get_workspace_config(team_id) or {}).get("schedule_tz")
     except Exception as exc:
@@ -409,12 +418,16 @@ def _send_standup_to_workspace(
     schedule_id: int | None = None,
     retry_attempt: int = 0,
     skip_answered: bool = False,
+    due_zones: dict | None = None,
 ) -> None:
     """DM participants of a standup schedule (or all active members if no schedule).
 
     `skip_answered` leaves out anyone who already answered this standup on its
     local today. Scheduled runs do not need it; an on-demand run ("Send it
     now") does, or it would ask people a second time.
+
+    `due_zones` is set by a local time standup's tick: only members whose own
+    timezone is a key are asked, each for the local day it maps to.
     """
     bot_token = _fresh_bot_token(team_id, bot_token)
     try:
@@ -438,7 +451,11 @@ def _send_standup_to_workspace(
             channel_id = schedule.get("channel_id") or channel_id
             standup_name = schedule.get("name", "Team Standup")
             local_day = local_today(schedule.get("schedule_tz") or "UTC")
+            local_mode = local_time.is_local(schedule)
+            anchor = local_time.anchor_zone(schedule)
         else:
+            local_mode = False
+            anchor = "UTC"
             config = db.get_workspace_config(team_id) or {}
             qs = config.get("questions") or []
             if isinstance(qs, str):
@@ -453,7 +470,8 @@ def _send_standup_to_workspace(
             standup_name = config.get("standup_name", "Team Standup")
             local_day = local_today(config.get("schedule_tz") or "UTC")
 
-        if is_company_holiday(team_id, local_day):
+        # A local time standup checks each person's own day further down.
+        if not local_mode and is_company_holiday(team_id, local_day):
             logger.info("Standup %s/%s not sent: %s is a company holiday", team_id, schedule_id, local_day)
             return
 
@@ -494,6 +512,7 @@ def _send_standup_to_workspace(
             schedule_id,
             delay_seconds=_STANDUP_RETRY_DELAYS[retry_attempt],
             attempt=retry_attempt + 1,
+            due_zones=due_zones,
         )
         return
     bot_token = client.token  # pick up any refreshed token
@@ -551,16 +570,39 @@ def _send_standup_to_workspace(
                 return
             logger.warning("Channel member sync failed for %s/%s: %s", team_id, schedule_id, exc)
 
+    # Each person's standup day. One day for everyone, except in local time
+    # mode, where it is the person's own date in their own timezone.
+    member_day: dict[str, date] = {m["user_id"]: local_day for m in members}
+    if local_mode:
+        picked = []
+        for member in members:
+            zone = local_time.zone_or(member.get("tz"), anchor)
+            if due_zones is not None:
+                if zone not in due_zones:
+                    continue
+                day = due_zones[zone]
+            else:
+                day = local_today(zone)
+            if is_company_holiday(team_id, day):
+                continue
+            member_day[member["user_id"]] = day
+            picked.append(member)
+        members = picked
+        if not members:
+            return
+
     answered: set[str] = set()
     if skip_answered:
         try:
             import src.core.db as db  # noqa: PLC0415
 
-            answered = {
-                row.get("user_id")
-                for row in db.get_today_standups(team_id, for_date=local_day)
-                if not schedule_id or row.get("schedule_id") in (schedule_id, None)
-            }
+            for day in {member_day[m["user_id"]] for m in members}:
+                answered |= {
+                    row.get("user_id")
+                    for row in db.get_today_standups(team_id, for_date=day)
+                    if (not schedule_id or row.get("schedule_id") in (schedule_id, None))
+                    and member_day.get(row.get("user_id")) == day
+                }
         except Exception as exc:
             logger.warning("could not read today's answers for %s: %s", team_id, exc)
 
@@ -581,7 +623,7 @@ def _send_standup_to_workspace(
             try:
                 import src.core.db as db  # noqa: PLC0415
 
-                if db.is_skipped_today(team_id, user_id, for_date=local_day):
+                if db.is_skipped_today(team_id, user_id, for_date=member_day.get(user_id, local_day)):
                     logger.debug("Skipping %s — user opted out today", user_id)
                     continue
             except Exception as e:
@@ -708,9 +750,16 @@ def resolve_participants(client, team_id: str, participants, members: list[dict]
 
 
 def _send_reminder_to_workspace(
-    team_id: str, bot_token: str, reminder_minutes: int, schedule_id: int | None = None
+    team_id: str,
+    bot_token: str,
+    reminder_minutes: int,
+    schedule_id: int | None = None,
+    due_zones: dict | None = None,
 ) -> None:
-    """DM active members a heads-up before standup time."""
+    """DM active members a heads-up before standup time.
+
+    `due_zones` is set by a local time standup's tick, as for the DM itself.
+    """
     bot_token = _fresh_bot_token(team_id, bot_token)
     try:
         import src.core.db as db  # noqa: PLC0415
@@ -746,10 +795,20 @@ def _send_reminder_to_workspace(
         # The skip check has to use the standup's own day, the same one the
         # skip was written under.
         local_day = _schedule_today(team_id, sched if schedule_id is not None else None)
+        member_day = {m["user_id"]: local_day for m in members}
+        if due_zones is not None:
+            anchor = local_time.anchor_zone(sched)
+            picked = []
+            for member in members:
+                zone = local_time.zone_or(member.get("tz"), anchor)
+                if zone in due_zones and not is_company_holiday(team_id, due_zones[zone]):
+                    member_day[member["user_id"]] = due_zones[zone]
+                    picked.append(member)
+            members = picked
     except Exception as exc:
         logger.error("Could not load members for reminder %s: %s", team_id, exc)
         return
-    if is_company_holiday(team_id, local_day):
+    if due_zones is None and is_company_holiday(team_id, local_day):
         logger.info("Reminder %s/%s not sent: %s is a company holiday", team_id, schedule_id, local_day)
         return
     client = WebClient(token=bot_token)
@@ -758,7 +817,7 @@ def _send_reminder_to_workspace(
         try:
             import src.core.db as db  # noqa: PLC0415
 
-            if db.is_skipped_today(team_id, user_id, for_date=local_day):
+            if db.is_skipped_today(team_id, user_id, for_date=member_day[user_id]):
                 continue
             label = f" for *{standup_label}*" if standup_label else ""
             _slack_dm_with_retry(
@@ -858,7 +917,7 @@ def _send_manager_digest(team_id: str, schedule_id: int | None = None) -> None:
         logger.warning("Digest failed for %s/%s: %s", team_id, schedule_id or "workspace", exc)
 
 
-def _nudge_missing(team_id: str, bot_token: str, schedule_id: int) -> None:
+def _nudge_missing(team_id: str, bot_token: str, schedule_id: int, due_zones: dict | None = None) -> None:
     """Privately remind whoever has not filed, shortly before the window closes.
 
     A DM rather than a channel post, deliberately. Naming people in a channel
@@ -868,6 +927,10 @@ def _nudge_missing(team_id: str, bot_token: str, schedule_id: int) -> None:
     Every existing way of saying "not today" is honoured, because a nudge that
     ignores them is worse than no nudge at all: people on leave, anyone who has
     skipped today, and anyone not on this standup.
+
+    In local time mode each person is nudged once, at whichever comes first:
+    two hours after their own DM (`due_zones`, from their tick) or this
+    closing nudge in the reference zone (see local_time.nudge_branch).
     """
     import src.core.db as db  # noqa: PLC0415
     from src.core.roster import eligible_members  # noqa: PLC0415
@@ -887,17 +950,37 @@ def _nudge_missing(team_id: str, bot_token: str, schedule_id: int) -> None:
         # is the day to look them up by. The UTC date nagged a Sydney team
         # every morning for answers they had already given.
         local_day = _schedule_today(team_id, schedule)
-        if is_company_holiday(team_id, local_day):
+        day_of = {uid: local_day for uid in participants}
+        if local_time.is_local(schedule):
+            anchor = local_time.anchor_zone(schedule)
+            zones = {m["user_id"]: local_time.zone_or(m.get("tz"), anchor) for m in db.get_active_members(team_id)}
+            picked = []
+            for uid in participants:
+                zone = zones.get(uid, anchor)
+                if due_zones is None:
+                    wanted = local_time.nudge_branch(schedule, zone, local_day) == "close"
+                else:
+                    wanted = zone in due_zones and (local_time.nudge_branch(schedule, zone, due_zones[zone]) == "early")
+                    if wanted:
+                        day_of[uid] = due_zones[zone]
+                if wanted and not is_company_holiday(team_id, day_of[uid]):
+                    picked.append(uid)
+            participants = picked
+        elif is_company_holiday(team_id, local_day):
             logger.info("nudge %s: %s is a company holiday", schedule_id, local_day)
             return
         answered = {
-            row["user_id"] for row in db.get_standups_for_schedule(team_id, schedule_id, days=1, for_date=local_day)
+            (row["user_id"], day)
+            for day in set(day_of[uid] for uid in participants)
+            for row in db.get_standups_for_schedule(team_id, schedule_id, days=1, for_date=day)
         }
 
         outstanding = [
             uid
             for uid in participants
-            if uid in eligible and uid not in answered and not db.is_skipped_today(team_id, uid, for_date=local_day)
+            if uid in eligible
+            and (uid, day_of[uid]) not in answered
+            and not db.is_skipped_today(team_id, uid, for_date=day_of[uid])
         ]
         if not outstanding:
             logger.info("nudge %s: everyone has filed", schedule_id)
@@ -911,14 +994,15 @@ def _nudge_missing(team_id: str, bot_token: str, schedule_id: int) -> None:
         client = WebClient(token=bot_token)
         name = schedule.get("name") or "standup"
         minutes = int(schedule.get("nudge_minutes_before") or 20)
+        if due_zones is None:
+            lead = f"Your {name} closes in about {_minutes(minutes)} and I have not heard from you. "
+        else:
+            lead = f"You have not filed your {name} yet. "
         for user_id in outstanding:
             try:
                 client.chat_postMessage(
                     channel=user_id,
-                    text=(
-                        f"Your {name} closes in about {_minutes(minutes)} and I have not heard from you. "
-                        "Send me `standup` to file it, or `skip` if today is not one for it."
-                    ),
+                    text=lead + "Send me `standup` to file it, or `skip` if today is not one for it.",
                 )
             except Exception as exc:
                 logger.info("nudge %s: could not DM %s (%s)", schedule_id, user_id, exc)
@@ -1292,8 +1376,11 @@ def register_workspace_digests_only(
     logger.info("Registered digest-only jobs for %s (schedule-level standups active)", team_id)
 
 
-def next_run_at(schedule: dict, now: Optional[datetime] = None) -> Optional[datetime]:
+def next_run_at(schedule: dict, now: Optional[datetime] = None, zones: Optional[set[str]] = None) -> Optional[datetime]:
     """When `schedule` next fires, in its own timezone, or None if it cannot.
+
+    For a local time standup pass the participants' `zones`: the answer is the
+    earliest of their next local fires, still expressed in the reference zone.
 
     Built from the same CronTrigger the scheduler registers, so it cannot drift
     from the real firing time. Used to tell whoever saved a standup when it will
@@ -1305,14 +1392,17 @@ def next_run_at(schedule: dict, now: Optional[datetime] = None) -> Optional[date
     try:
         hour, minute = (schedule.get("schedule_time") or "09:00").split(":")
         tz = pytz.timezone(canonical_tz(schedule.get("schedule_tz") or "UTC"))
-        trigger = CronTrigger(
-            hour=int(hour),
-            minute=int(minute),
-            day_of_week=schedule.get("schedule_days", "mon,tue,wed,thu,fri"),
-            timezone=tz,
-        )
         reference = (now or datetime.now(tz=timezone.utc)).astimezone(tz)
-        return trigger.get_next_fire_time(None, reference)
+        fires = []
+        for zone in {tz.zone} | (zones or set()):
+            trigger = CronTrigger(
+                hour=int(hour),
+                minute=int(minute),
+                day_of_week=schedule.get("schedule_days", "mon,tue,wed,thu,fri"),
+                timezone=pytz.timezone(zone),
+            )
+            fires.append(trigger.get_next_fire_time(None, reference.astimezone(pytz.timezone(zone))).astimezone(tz))
+        return min(fires)
     except Exception as exc:
         logger.debug("Could not compute next run for schedule %s: %s", schedule.get("id"), exc)
         return None
@@ -1335,6 +1425,70 @@ def _default_report_time(schedule_time: str) -> str:
         return schedule_time
     total = (hour * 60 + minute + _DEFAULT_REPORT_DELAY_MINUTES) % (24 * 60)
     return f"{total // 60:02d}:{total % 60:02d}"
+
+
+def _local_time_tick(team_id: str, bot_token: str, schedule_id: int, kind: str) -> None:
+    """One firing of a local time standup's tick: act for the zones that are due.
+
+    `kind` is "standup", "reminder" or "nudge". The zones checked are the
+    participants' own and the reference zone, which also covers anyone with no
+    timezone yet. Most firings find nothing due and return after two queries.
+    """
+    import src.core.db as db  # noqa: PLC0415
+
+    schedule = db.get_standup_schedule(team_id, schedule_id)
+    if not schedule or not schedule.get("active") or not local_time.is_local(schedule):
+        return
+    anchor = local_time.anchor_zone(schedule)
+    wanted = set(schedule.get("participants") or [])
+    zones = {anchor} | {
+        local_time.zone_or(m.get("tz"), anchor)
+        for m in db.get_active_members(team_id)
+        if not wanted or m["user_id"] in wanted
+    }
+    reminder_minutes = int(schedule.get("reminder_minutes") or 0)
+    offset = {"standup": 0, "reminder": -reminder_minutes, "nudge": local_time.NUDGE_AFTER_OPEN_MINUTES}[kind]
+    due = local_time.due_zones(zones, schedule, offset, datetime.now(tz=timezone.utc))
+    if not due:
+        return
+    logger.info("Local time %s for %s/%s: %s", kind, team_id, schedule_id, sorted(due))
+    if kind == "standup":
+        _send_standup_to_workspace(team_id, bot_token, schedule.get("channel_id") or "", schedule_id, due_zones=due)
+    elif kind == "reminder":
+        _send_reminder_to_workspace(team_id, bot_token, reminder_minutes, schedule_id, due_zones=due)
+    else:
+        _nudge_missing(team_id, bot_token, schedule_id, due_zones=due)
+
+
+def _register_local_ticks(scheduler: BackgroundScheduler, schedule: dict) -> None:
+    """The DM, reminder and early nudge jobs of a local time standup.
+
+    Each fires every 15 minutes, on the UTC minutes its local time can fall on,
+    and reuses the job id the fixed mode job has, so the sync and the
+    registration checks treat both modes alike.
+    """
+    # ponytail: up to 3 jobs x 96 firings a day per local standup, each two cheap
+    # queries. Register per zone instead if local standups ever number in the hundreds.
+    team_id, schedule_id = schedule["team_id"], schedule["id"]
+    schedule_time = schedule.get("schedule_time") or "09:00"
+    reminder_minutes = int(schedule.get("reminder_minutes") or 0)
+    ticks = [("standup", 0, f"schedule_{team_id}_{schedule_id}")]
+    if reminder_minutes > 0:
+        ticks.append(("reminder", -reminder_minutes, f"reminder_schedule_{team_id}_{schedule_id}"))
+    if schedule.get("nudge_missing"):
+        ticks.append(("nudge", local_time.NUDGE_AFTER_OPEN_MINUTES, f"nudge_local_{team_id}_{schedule_id}"))
+    for kind, offset, job_id in ticks:
+        scheduler.add_job(
+            _local_time_tick,
+            trigger=CronTrigger(minute=local_time.tick_minutes(schedule_time, offset), timezone=pytz.utc),
+            args=[team_id, schedule["bot_token"], schedule_id, kind],
+            id=job_id,
+            name=f"{schedule.get('name', 'Standup')} local {kind} — {team_id}",
+            replace_existing=True,
+        )
+    logger.info(
+        "Registered local time jobs for schedule %s at %s in each member's timezone", schedule_id, schedule_time
+    )
 
 
 def register_schedule_job(scheduler: BackgroundScheduler, schedule: dict) -> None:
@@ -1363,22 +1517,25 @@ def register_schedule_job(scheduler: BackgroundScheduler, schedule: dict) -> Non
 
     hour, minute = schedule_time.split(":")
     tz = pytz.timezone(canonical_tz(schedule_tz))
+    # Local time mode swaps the DM, reminder and early nudge for ticks. The
+    # report, weekend reminder and closing nudge run in the reference zone.
+    local_mode = local_time.is_local(schedule)
+    if local_mode:
+        _register_local_ticks(scheduler, schedule)
+    else:
+        scheduler.add_job(
+            _send_standup_to_workspace,
+            trigger=CronTrigger(hour=int(hour), minute=int(minute), day_of_week=schedule_days, timezone=tz),
+            args=[team_id, bot_token, channel_id, schedule_id],
+            id=f"schedule_{team_id}_{schedule_id}",
+            name=f"{schedule.get('name', 'Standup')} — {team_id}",
+            replace_existing=True,
+        )
+        logger.info(
+            "Registered schedule job %s (%s) at %s %s", schedule_id, schedule.get("name"), schedule_time, schedule_tz
+        )
 
-    trigger = CronTrigger(hour=int(hour), minute=int(minute), day_of_week=schedule_days, timezone=tz)
-    job_id = f"schedule_{team_id}_{schedule_id}"
-    scheduler.add_job(
-        _send_standup_to_workspace,
-        trigger=trigger,
-        args=[team_id, bot_token, channel_id, schedule_id],
-        id=job_id,
-        name=f"{schedule.get('name', 'Standup')} — {team_id}",
-        replace_existing=True,
-    )
-    logger.info(
-        "Registered schedule job %s (%s) at %s %s", schedule_id, schedule.get("name"), schedule_time, schedule_tz
-    )
-
-    if reminder_minutes > 0:
+    if reminder_minutes > 0 and not local_mode:
         standup_dt = datetime(2000, 1, 1, int(hour), int(minute))  # noqa: DTZ001 - wall clock arithmetic only, never an instant
         reminder_dt = standup_dt - timedelta(minutes=reminder_minutes)
         reminder_days = schedule_days
@@ -1486,6 +1643,7 @@ _SCHEDULE_TRIGGER_FIELDS = (
     "report_time",
     "nudge_missing",
     "nudge_minutes_before",
+    "time_mode",
 )
 _WORKSPACE_TRIGGER_FIELDS = (
     "channel_id",
@@ -1517,6 +1675,7 @@ def _schedule_job_ids(team_id: str, schedule_id: int) -> tuple[str, ...]:
         f"weekend_reminder_schedule_{team_id}_{schedule_id}",
         f"report_schedule_{team_id}_{schedule_id}",
         f"nudge_missing_{team_id}_{schedule_id}",
+        f"nudge_local_{team_id}_{schedule_id}",
     )
 
 

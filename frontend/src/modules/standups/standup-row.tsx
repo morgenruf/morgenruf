@@ -180,7 +180,9 @@ export function StandupRow({
             </span>
           </p>
           <p className="break-words text-xs text-muted-foreground">
-            {standup.schedule_tz}
+            {standup.time_mode === 'local'
+              ? `Each person's own timezone, report in ${standup.schedule_tz}`
+              : standup.schedule_tz}
           </p>
           {nextRun && !standup.registration_error && (
             <p className="text-xs text-muted-foreground">Next: {nextRun}</p>
