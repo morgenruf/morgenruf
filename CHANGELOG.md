@@ -5,6 +5,17 @@ Format: [Keep a Changelog](https://keepachangelog.com) | Versioning: [SemVer](ht
 
 ## [Unreleased]
 
+## [1.9.45] - 2026-12-22
+
+### Added
+- Local standup times (#333). A standup set to local time asks each person at
+  its time in their own timezone, with one report for the whole team in a
+  reference timezone. Reminders, the weekend reminder and nudges follow each
+  person's clock, and answers are filed under each person's own date. The
+  editor prefills the westernmost participant's timezone as the reference and
+  warns when the report would post before someone has been asked. Migration
+  075 adds `standup_schedules.time_mode`, default `fixed`.
+
 ## [1.9.44] - 2026-12-16
 
 ### Security
