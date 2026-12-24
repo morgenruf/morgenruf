@@ -68,6 +68,7 @@ class TestEveryScopeIsUsed:
         "im:read": [r"conversations_open", r"conversations_list"],
         "mpim:write": [r"conversations_open"],
         "mpim:history": [r"conversations_history"],
+        "mpim:read": [r'event\("member_joined_channel"\)'],  # Slack requires it for this event
         "users:read": [r"users_list", r"users_info"],
         "users:read.email": [r"users_list", r"users_info"],
         "users.profile:read": [r"users_profile_get", r"users_info"],

@@ -26,6 +26,8 @@ BOT_SCOPES: dict[str, str] = {
     "im:read": "Listing the app's own direct message conversations.",
     "mpim:write": "Opening the group direct message a coffee chat introduction happens in.",
     "mpim:history": "Reading that group message, so a pair who are already talking is not nudged.",
+    "mpim:read": "Slack requires it for the member_joined_channel event, which tells the app "
+    "someone joined a channel it is in. No group message list is ever read.",
     "users:read": "Names and timezones, so nobody is asked at midnight.",
     "users:read.email": "The address a per-standup digest email is sent to.",
     "users.profile:read": "Working hours, for suggesting a time both people in a pairing can make.",
