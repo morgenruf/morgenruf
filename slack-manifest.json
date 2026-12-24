@@ -72,6 +72,7 @@
         "im:read",
         "mpim:write",
         "mpim:history",
+        "mpim:read",
         "users:read",
         "users:read.email",
         "users.profile:read",
