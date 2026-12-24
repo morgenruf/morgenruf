@@ -5,6 +5,8 @@ Format: [Keep a Changelog](https://keepachangelog.com) | Versioning: [SemVer](ht
 
 ## [Unreleased]
 
+## [1.9.49] - 2026-12-24
+
 ### Fixed
 - The install link now asks for `mpim:read`. Slack requires it for the
   `member_joined_channel` event. Existing workspaces keep working and do not
